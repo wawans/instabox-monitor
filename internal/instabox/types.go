@@ -392,3 +392,32 @@ type PublishPortRequest struct {
 	Access      string `json:"access,omitempty"`
 	RotateToken bool   `json:"rotateToken,omitempty"`
 }
+
+// ExecRequest mirrors POST /v1/machines/{id}/exec.
+type ExecRequest struct {
+	Cmd            string            `json:"cmd,omitempty"`
+	Argv           []string          `json:"argv,omitempty"`
+	Cwd            string            `json:"cwd,omitempty"`
+	Envs           map[string]string `json:"envs,omitempty"`
+	Stdin          string            `json:"stdin,omitempty"`
+	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
+}
+
+// ExecResult mirrors ExecResult from POST /v1/machines/{id}/exec and SSE exit events.
+type ExecResult struct {
+	Stdout      string       `json:"stdout"`
+	Stderr      string       `json:"stderr"`
+	ExitCode    int          `json:"exitCode"`
+	TimedOut    bool         `json:"timedOut"`
+	Truncated   bool         `json:"truncated"`
+	Signal      string       `json:"signal,omitempty"`
+	OOMKilled   bool         `json:"oomKilled,omitempty"`
+	OOMKill     *OOMKill     `json:"oomKill,omitempty"`
+	InvalidUTF8 bool         `json:"invalidUtf8,omitempty"`
+	DiskWarning *DiskWarning `json:"diskWarning,omitempty"`
+}
+
+// ExecOutputChunk mirrors the SSE stdout/stderr payload from POST /v1/machines/{id}/exec.
+type ExecOutputChunk struct {
+	Data string `json:"data"`
+}

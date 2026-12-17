@@ -4,6 +4,12 @@ Semua perubahan penting pada proyek **InstaBox Monitor** dicatat dalam file ini 
 
 ## [Unreleased]
 
+### Phase 7 — Multi-VM Shell Command Execution (`Commands`)
+- Menambahkan dukungan eksekusi perintah shell ke satu atau beberapa VM sekaligus melalui `POST /v1/machines/{id}/exec` (`ExecMachine` & `ExecMachineStream` SSE di `internal/instabox/`).
+- Menambahkan `internal/execmgr/` untuk eksekusi detached di backend (`rootCtx`) dengan live streaming SSE per-job (`/api/commands/jobs/{jobId}/stream`) sehingga menutup atau me-refresh browser tidak membatalkan perintah.
+- Menambahkan opsi **`Wake & Run`** (otomatis membangunkan VM `stopped`/`suspended` sebelum menjalankan perintah), pembatalan penuh (**`Cancel All`**) maupun pembatalan tunggal per-VM (**`Stop`**), serta **Zero-Leak** pada `envs` dan `stdin` (hanya menyimpan `env_names_json` dan `has_stdin` di SQLite).
+- Menambahkan tabel SQLite `command_jobs` & `command_job_targets` beserta halaman UI **`Commands` (`/commands`)** dengan composer, quick presets, selector multi-VM, output viewer accordion per-VM (`stripAnsi`), serta histori **`Runs`** & **`Saved / Pinned`** (ter-deduplikasi) dengan tombol Re-Run **`Same VMs`** maupun **`New VMs`**.
+
 ### Phase 6.1 — Ports Refinement, Fleet UI Polish, RFC 3339 Metrics & Account Sync Fixes
 - Memperbaiki jumlah `VMs` & `Running` yang tetap `0` pada halaman **Accounts** setelah sinkronisasi: menambahkan `GetOrg` (`GET /v1/orgs/{id}`) untuk limits/kuota, menggabungkan hitungan VM live (mencakup sandbox **free** dan **paid** serta `allocatedDiskGiB`) dari snapshot poller ke `GET /api/accounts`, `GET /api/fleet`, & `GET /api/accounts/.../vms/...`, mengubah `POST /api/accounts/{id}/sync` & `POST /api/fleet/sync` agar menunggu sinkronisasi selesai (`SyncAndWait`), serta menambahkan auto-refresh SSE (`fleetGeneratedAt`) dan animasi spinner Sync pada `AccountsPage`.
 - Memperbaiki error `since must be an RFC 3339 time` pada VM Detail Metrics dan background poller live telemetry melalui `instabox.NormalizeMetricsSince` (otomatis mengonversi `2m`/`15m`/`1h`/`6h`/`24h` ke timestamp RFC 3339 UTC dengan clamp maks `23h59m30s`) serta mereset error banner saat berpindah tab di VM Detail.

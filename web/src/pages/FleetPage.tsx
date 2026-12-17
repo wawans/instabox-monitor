@@ -10,6 +10,7 @@ import {
   Search,
   Server,
   ShieldAlert,
+  Terminal,
   Zap,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -376,6 +377,20 @@ export function FleetPage({
         </div>
 
         <div className="flex items-center gap-2">
+          <Link
+            to={(() => {
+              const writable = filteredMachines.filter((m) => m.canWrite);
+              if (writable.length === 0) return '/commands';
+              const targets = writable.map((m) => `${m.accountId}:${m.id}`).join(',');
+              return `/commands?targets=${encodeURIComponent(targets)}`;
+            })()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-600 hover:bg-sky-500/20 dark:text-sky-400"
+            title="Open Shell Commands with current writable VMs pre-selected"
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            Run Command
+          </Link>
+
           <button
             type="button"
             disabled={wakeCandidates.writable.length === 0}

@@ -4,6 +4,7 @@ import type {
   ActivityEvent,
   AuthStatus,
   BulkCreateAccountsResponse,
+  CommandJob,
   FleetResponse,
   Machine,
   MachineDisk,
@@ -15,7 +16,9 @@ import type {
   PublicPort,
   PublicPortListResponse,
   PublishPortPayload,
+  SavedCommandSummary,
   SSEEvent,
+  StartCommandJobPayload,
   WakeAllResponse,
 } from '../types/instabox';
 
@@ -180,6 +183,40 @@ export const api = {
       { method: 'DELETE' },
     );
   },
+
+  listCommandJobs: (opts?: { view?: 'runs' | 'saved'; q?: string; pinned?: boolean; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.view) params.set('view', opts.view);
+    if (opts?.q) params.set('q', opts.q);
+    if (opts?.pinned) params.set('pinned', '1');
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return request<{
+      jobs?: CommandJob[];
+      saved?: SavedCommandSummary[];
+      activeJobIds: string[];
+    }>(`/api/commands/jobs${qs ? `?${qs}` : ''}`);
+  },
+  createCommandJob: (payload: StartCommandJobPayload) =>
+    request<CommandJob>('/api/commands/jobs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getCommandJob: (jobId: string) => request<CommandJob>(`/api/commands/jobs/${encodeURIComponent(jobId)}`),
+  cancelCommandJob: (jobId: string) =>
+    request<{ ok: boolean }>(`/api/commands/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }),
+  cancelCommandTarget: (jobId: string, accountId: string, machineId: string) =>
+    request<{ ok: boolean }>(
+      `/api/commands/jobs/${encodeURIComponent(jobId)}/targets/${encodeURIComponent(accountId)}/${encodeURIComponent(machineId)}/cancel`,
+      { method: 'POST' },
+    ),
+  pinCommandJob: (jobId: string, pinned: boolean) =>
+    request<{ ok: boolean; pinned: boolean }>(`/api/commands/jobs/${encodeURIComponent(jobId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ pinned }),
+    }),
+  deleteCommandJob: (jobId: string) =>
+    request<{ ok: boolean }>(`/api/commands/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' }),
 };
 
 export type SSEState = 'connecting' | 'connected' | 'reconnecting';

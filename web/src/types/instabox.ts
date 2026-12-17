@@ -395,10 +395,84 @@ export interface BulkCreateAccountsResponse {
   results: BulkAccountResultItem[];
 }
 
+export interface CommandJobTarget {
+  id: number;
+  jobId: string;
+  accountId: string;
+  accountName: string;
+  machineId: string;
+  machineName: string;
+  initialState: string;
+  status: 'queued' | 'waking' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'cancelled';
+  exitCode?: number | null;
+  timedOut?: boolean;
+  oomKilled?: boolean;
+  truncated?: boolean;
+  signal?: string;
+  stdout?: string;
+  stderr?: string;
+  error?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface CommandJob {
+  id: string;
+  cmd: string;
+  cwd?: string;
+  envNames?: string[];
+  hasStdin?: boolean;
+  timeoutSeconds: number;
+  wakeBeforeRun: boolean;
+  pinned: boolean;
+  status: 'running' | 'completed' | 'partial_failed' | 'failed' | 'cancelled';
+  totalTargets: number;
+  succeededCount: number;
+  failedCount: number;
+  skippedCount: number;
+  createdAt: string;
+  startedAt: string;
+  finishedAt?: string;
+  targets?: CommandJobTarget[];
+}
+
+export interface SavedCommandSummary {
+  cmd: string;
+  cwd?: string;
+  envNames?: string[];
+  timeoutSeconds: number;
+  wakeBeforeRun: boolean;
+  pinned: boolean;
+  runCount: number;
+  latestJobId: string;
+  latestStatus: string;
+  lastRunAt: string;
+  targets: CommandJobTarget[];
+}
+
+export interface StartCommandJobPayload {
+  cmd: string;
+  cwd?: string;
+  envs?: Record<string, string>;
+  stdin?: string;
+  timeoutSeconds?: number;
+  wakeBeforeRun: boolean;
+  targets: Array<{ accountId: string; machineId: string }>;
+}
+
+export interface CommandStreamEvent {
+  event: 'snapshot' | 'target_status' | 'chunk' | 'job_status';
+  targetKey?: string;
+  stream?: 'stdout' | 'stderr';
+  data?: string;
+  target?: CommandJobTarget;
+  job?: CommandJob;
+}
+
 export interface SSEEvent {
-  type: 'connected' | 'fleet_updated' | 'account_updated' | 'operation_updated';
+  type: 'connected' | 'fleet_updated' | 'account_updated' | 'operation_updated' | 'command_job_updated';
   accountId?: string;
   machineId?: string;
-  payload?: Operation;
+  payload?: unknown;
   timestamp: string;
 }

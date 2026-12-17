@@ -90,3 +90,13 @@ Setiap fase dikerjakan pada **Git branch terpisah** dan di-merge ke `main` (`--n
 - [x] `TASK-6.10`: Normalisasi query `since` ke timestamp **RFC 3339** UTC (`instabox.NormalizeMetricsSince`, clamp maks `23h59m30s`) untuk VM Detail (`/metrics`) dan poller live telemetry (`"2m"`), validasi `400 invalid_since`, plus unit/integration test.
 - [x] `TASK-6.11`: Sinkronisasi jumlah VM live per-org pada halaman Accounts (`GetOrg` `/v1/orgs/{id}`, `enrichAccountOrgsFromSnapshot` untuk free+paid VM & `allocatedDiskGiB`, blocking `SyncAndWait` pada `POST /api/accounts/{id}/sync` & `/api/fleet/sync`, auto-refresh SSE `fleetGeneratedAt` + spinner Sync di `AccountsPage`) + unit/integration tests.
 - [x] `TASK-6.9`: Pembaruan dokumen (`SPEC.md`, `TASKS.md`, `HANDOFF.md`, `CHANGELOG.md`, `walkthrough.md`) + verifikasi Merge Gate penuh & `--no-ff` merge ke `main`.
+
+---
+
+## Phase 7 — Multi-VM Shell Command Execution (`Commands`)
+
+- [x] `TASK-7.1`: Client `POST /v1/machines/{id}/exec` di `internal/instabox/` (`ExecRequest`, `ExecResult`, `ExecMachine`, `ExecMachineStream` SSE + unit tests).
+- [x] `TASK-7.2`: Skema SQLite `command_jobs` & `command_job_targets` + `internal/store/commands.go` (Zero-Leak `env_names_json`/`has_stdin`, deduplicated `ListSavedCommands`, `MarkInterruptedCommandJobs` + unit tests).
+- [x] `TASK-7.3`: `internal/execmgr/` detached command runner (`rootCtx`, bounded concurrency, `Wake & Run`, `CancelJob`, `CancelTarget`, atomic `SubscribeJob` + unit tests).
+- [x] `TASK-7.4`: REST & SSE API `/api/commands/jobs*` di `internal/api/command_handlers.go`, `router.go`, `cmd/server/main.go`, dan integration test di `api_test.go`.
+- [x] `TASK-7.5`: Halaman UI `CommandsPage.tsx` (`/commands`), `ansi.ts`, integrasi `Layout.tsx`/`App.tsx`/`FleetPage.tsx`/`VMDetailPage.tsx`, serta pembaruan dokumentasi.

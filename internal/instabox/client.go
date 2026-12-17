@@ -1,11 +1,13 @@
 package instabox
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,10 +24,11 @@ const (
 
 // Client talks to a single InstaBox account's REST API using X-API-Key authentication.
 type Client struct {
-	baseURL    string
-	apiKey     string
-	httpClient *http.Client
-	longClient *http.Client
+	baseURL      string
+	apiKey       string
+	httpClient   *http.Client
+	longClient   *http.Client
+	streamClient *http.Client
 }
 
 // NewClient constructs a Client for an InstaBox account.
@@ -42,6 +45,17 @@ func NewClient(baseURL, apiKey string) *Client {
 		},
 		longClient: &http.Client{
 			Timeout: 45 * time.Second,
+		},
+		streamClient: &http.Client{
+			Timeout: 0, // Per-request ctx controls timeout so exec streams up to 600s aren't cut.
+			Transport: &http.Transport{
+				DialContext: (&net.Dialer{
+					Timeout:   15 * time.Second,
+					KeepAlive: 30 * time.Second,
+				}).DialContext,
+				ResponseHeaderTimeout: 30 * time.Second,
+				IdleConnTimeout:       90 * time.Second,
+			},
 		},
 	}
 }
@@ -255,6 +269,203 @@ func (c *Client) GetOperation(ctx context.Context, opID string, waitSeconds int)
 	var out Operation
 	err := c.doJSON(ctx, hc, http.MethodGet, path, nil, nil, &out)
 	return out, err
+}
+
+// ExecMachine calls POST /v1/machines/{id}/exec synchronously with keepalive enabled.
+func (c *Client) ExecMachine(ctx context.Context, machineID string, execReq ExecRequest) (ExecResult, error) {
+	ctx, cancel := ensureExecTimeout(ctx, execReq.TimeoutSeconds)
+	defer cancel()
+
+	bodyBytes, err := json.Marshal(execReq)
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("marshal exec request: %w", err)
+	}
+	path := "/v1/machines/" + url.PathEscape(machineID) + "/exec"
+	req, err := c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return ExecResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Instabox-Exec-Keepalive", "1")
+
+	resp, err := c.streamClient.Do(req)
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("instabox POST %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20)) // stdout+stderr capped at 1 MiB each + metadata
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("read response POST %s: %w", path, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ExecResult{}, parseAPIError(resp.StatusCode, resp.Header.Get("Retry-After"), raw)
+	}
+
+	// Keepalive responses may return {"error": ..., "status": N} after HTTP 200 headers went out.
+	var keepaliveErr struct {
+		Error  *APIError `json:"error"`
+		Status int       `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &keepaliveErr); err == nil && keepaliveErr.Error != nil {
+		if keepaliveErr.Status > 0 {
+			keepaliveErr.Error.StatusCode = keepaliveErr.Status
+		} else if keepaliveErr.Error.StatusCode == 0 {
+			keepaliveErr.Error.StatusCode = http.StatusBadGateway
+		}
+		return ExecResult{}, keepaliveErr.Error
+	}
+
+	var res ExecResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return ExecResult{}, fmt.Errorf("decode POST %s response: %w", path, err)
+	}
+	return res, nil
+}
+
+// ExecMachineStream calls POST /v1/machines/{id}/exec with Accept: text/event-stream,
+// invoking onChunk as stdout/stderr chunks arrive until the exit or error event.
+func (c *Client) ExecMachineStream(ctx context.Context, machineID string, execReq ExecRequest, onChunk func(stream, data string)) (ExecResult, error) {
+	ctx, cancel := ensureExecTimeout(ctx, execReq.TimeoutSeconds)
+	defer cancel()
+
+	bodyBytes, err := json.Marshal(execReq)
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("marshal exec request: %w", err)
+	}
+	path := "/v1/machines/" + url.PathEscape(machineID) + "/exec"
+	req, err := c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return ExecResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+
+	resp, err := c.streamClient.Do(req)
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("instabox POST %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return ExecResult{}, parseAPIError(resp.StatusCode, resp.Header.Get("Retry-After"), raw)
+	}
+
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(ct, "application/json") {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if err != nil {
+			return ExecResult{}, fmt.Errorf("read response POST %s: %w", path, err)
+		}
+		var res ExecResult
+		if err := json.Unmarshal(raw, &res); err != nil {
+			return ExecResult{}, fmt.Errorf("decode POST %s response: %w", path, err)
+		}
+		if onChunk != nil {
+			if res.Stdout != "" {
+				onChunk("stdout", res.Stdout)
+			}
+			if res.Stderr != "" {
+				onChunk("stderr", res.Stderr)
+			}
+		}
+		return res, nil
+	}
+
+	return readExecSSEStream(resp.Body, onChunk)
+}
+
+func ensureExecTimeout(ctx context.Context, timeoutSeconds int) (context.Context, context.CancelFunc) {
+	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+		return ctx, func() {}
+	}
+	t := timeoutSeconds
+	if t <= 0 {
+		t = 60
+	}
+	if t > 600 {
+		t = 600
+	}
+	return context.WithTimeout(ctx, time.Duration(t+30)*time.Second)
+}
+
+func readExecSSEStream(r io.Reader, onChunk func(stream, data string)) (ExecResult, error) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), 2<<20) // 2 MiB max SSE line
+
+	var (
+		eventName string
+		dataLines []string
+	)
+
+	dispatch := func() (done bool, res ExecResult, err error) {
+		if eventName == "" && len(dataLines) == 0 {
+			return false, ExecResult{}, nil
+		}
+		ev := eventName
+		payload := strings.Join(dataLines, "\n")
+		eventName = ""
+		dataLines = nil
+
+		switch ev {
+		case "stdout", "stderr":
+			var chunk ExecOutputChunk
+			if uErr := json.Unmarshal([]byte(payload), &chunk); uErr == nil && chunk.Data != "" && onChunk != nil {
+				onChunk(ev, chunk.Data)
+			}
+			return false, ExecResult{}, nil
+		case "exit":
+			var exitRes ExecResult
+			if uErr := json.Unmarshal([]byte(payload), &exitRes); uErr != nil {
+				return true, ExecResult{}, fmt.Errorf("decode exec exit event: %w", uErr)
+			}
+			return true, exitRes, nil
+		case "error":
+			return true, ExecResult{}, parseAPIError(http.StatusBadGateway, "", []byte(payload))
+		default:
+			return false, ExecResult{}, nil
+		}
+	}
+
+	for scanner.Scan() {
+		line := strings.TrimSuffix(scanner.Text(), "\r")
+		if line == "" {
+			if done, res, err := dispatch(); done {
+				return res, err
+			}
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		if strings.HasPrefix(line, "event:") {
+			eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		} else if strings.HasPrefix(line, "data:") {
+			val := strings.TrimPrefix(line, "data:")
+			val = strings.TrimPrefix(val, " ")
+			dataLines = append(dataLines, val)
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return ExecResult{}, fmt.Errorf("read exec stream: %w", err)
+	}
+	if done, res, err := dispatch(); done {
+		return res, err
+	}
+	return ExecResult{}, fmt.Errorf("exec stream ended unexpectedly before exit event")
+}
+
+func (c *Client) newRequest(ctx context.Context, method, path string, bodyReader io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
+	if err != nil {
+		return nil, fmt.Errorf("create request %s %s: %w", method, path, err)
+	}
+	req.Header.Set("X-API-Key", c.apiKey)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", userAgent)
+	return req, nil
 }
 
 func (c *Client) doJSON(ctx context.Context, hc *http.Client, method, path string, extraHeaders map[string]string, body any, dest any) error {

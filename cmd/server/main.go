@@ -15,6 +15,7 @@ import (
 	"instabox-monitor/internal/api"
 	"instabox-monitor/internal/config"
 	"instabox-monitor/internal/crypto"
+	"instabox-monitor/internal/execmgr"
 	"instabox-monitor/internal/logger"
 	"instabox-monitor/internal/poller"
 	"instabox-monitor/internal/store"
@@ -99,7 +100,10 @@ func main() {
 	}
 	defer pm.Stop()
 
-	srvHandler := api.NewServer(cfg, st, ciph, pm, log, version, webui.Handler())
+	em := execmgr.NewManager(ctx, st, pm, log)
+	defer em.Stop()
+
+	srvHandler := api.NewServer(cfg, st, ciph, pm, em, log, version, webui.Handler())
 	httpSrv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
 		Handler:           srvHandler,

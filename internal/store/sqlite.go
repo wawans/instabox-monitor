@@ -143,6 +143,50 @@ CREATE TABLE IF NOT EXISTS activity_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_activity_events_created ON activity_events(id DESC);
+
+CREATE TABLE IF NOT EXISTS command_jobs (
+	id TEXT PRIMARY KEY,
+	cmd TEXT NOT NULL,
+	cwd TEXT NOT NULL DEFAULT '',
+	env_names_json TEXT NOT NULL DEFAULT '[]',
+	has_stdin INTEGER NOT NULL DEFAULT 0,
+	timeout_seconds INTEGER NOT NULL DEFAULT 120,
+	wake_before_run INTEGER NOT NULL DEFAULT 0,
+	pinned INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL,
+	total_targets INTEGER NOT NULL DEFAULT 0,
+	succeeded_count INTEGER NOT NULL DEFAULT 0,
+	failed_count INTEGER NOT NULL DEFAULT 0,
+	skipped_count INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	started_at TEXT NOT NULL,
+	finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_command_jobs_created ON command_jobs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS command_job_targets (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	job_id TEXT NOT NULL REFERENCES command_jobs(id) ON DELETE CASCADE,
+	account_id TEXT NOT NULL,
+	account_name TEXT NOT NULL,
+	machine_id TEXT NOT NULL,
+	machine_name TEXT NOT NULL,
+	initial_state TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL,
+	exit_code INTEGER,
+	timed_out INTEGER NOT NULL DEFAULT 0,
+	oom_killed INTEGER NOT NULL DEFAULT 0,
+	truncated INTEGER NOT NULL DEFAULT 0,
+	signal TEXT NOT NULL DEFAULT '',
+	stdout TEXT NOT NULL DEFAULT '',
+	stderr TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	started_at TEXT,
+	finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_command_job_targets_job ON command_job_targets(job_id, id);
 `
 	_, err := s.db.ExecContext(ctx, schema)
 	return err

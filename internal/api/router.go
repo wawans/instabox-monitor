@@ -10,6 +10,7 @@ import (
 
 	"instabox-monitor/internal/config"
 	"instabox-monitor/internal/crypto"
+	"instabox-monitor/internal/execmgr"
 	"instabox-monitor/internal/instabox"
 	"instabox-monitor/internal/poller"
 	"instabox-monitor/internal/store"
@@ -21,6 +22,7 @@ type Server struct {
 	store     *store.Store
 	cipher    *crypto.Cipher
 	poller    *poller.Manager
+	execMgr   *execmgr.Manager
 	log       *slog.Logger
 	version   string
 	startedAt time.Time
@@ -29,7 +31,7 @@ type Server struct {
 }
 
 // NewServer constructs the HTTP Server with all API routes and optional static UI handler.
-func NewServer(cfg config.Config, st *store.Store, ciph *crypto.Cipher, pm *poller.Manager, log *slog.Logger, version string, uiHandler http.Handler) *Server {
+func NewServer(cfg config.Config, st *store.Store, ciph *crypto.Cipher, pm *poller.Manager, em *execmgr.Manager, log *slog.Logger, version string, uiHandler http.Handler) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -41,6 +43,7 @@ func NewServer(cfg config.Config, st *store.Store, ciph *crypto.Cipher, pm *poll
 		store:     st,
 		cipher:    ciph,
 		poller:    pm,
+		execMgr:   em,
 		log:       log,
 		version:   version,
 		startedAt: time.Now().UTC(),
@@ -96,6 +99,16 @@ func (s *Server) registerRoutes(uiHandler http.Handler) {
 	s.mux.Handle("POST /api/accounts/{accountId}/vms/{machineId}/ports", protect(http.HandlerFunc(s.handlePublishPort)))
 	s.mux.Handle("DELETE /api/accounts/{accountId}/vms/{machineId}/ports/{port}", protect(http.HandlerFunc(s.handleUnpublishPort)))
 	s.mux.Handle("GET /api/accounts/{accountId}/operations/{opId}", protect(http.HandlerFunc(s.handleGetOperation)))
+
+	// Shell Command Execution & History
+	s.mux.Handle("GET /api/commands/jobs", protect(http.HandlerFunc(s.handleListCommandJobs)))
+	s.mux.Handle("POST /api/commands/jobs", protect(http.HandlerFunc(s.handleCreateCommandJob)))
+	s.mux.Handle("GET /api/commands/jobs/{jobId}", protect(http.HandlerFunc(s.handleGetCommandJob)))
+	s.mux.Handle("GET /api/commands/jobs/{jobId}/stream", protect(http.HandlerFunc(s.handleStreamCommandJob)))
+	s.mux.Handle("POST /api/commands/jobs/{jobId}/cancel", protect(http.HandlerFunc(s.handleCancelCommandJob)))
+	s.mux.Handle("POST /api/commands/jobs/{jobId}/targets/{accountId}/{machineId}/cancel", protect(http.HandlerFunc(s.handleCancelCommandTarget)))
+	s.mux.Handle("PATCH /api/commands/jobs/{jobId}", protect(http.HandlerFunc(s.handleUpdateCommandJob)))
+	s.mux.Handle("DELETE /api/commands/jobs/{jobId}", protect(http.HandlerFunc(s.handleDeleteCommandJob)))
 
 	// Embedded Web UI fallback
 	if uiHandler != nil {

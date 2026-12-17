@@ -52,6 +52,8 @@ Dashboard terpusat untuk memantau dan mengelola VM (*sandboxes*) pada layanan [i
 2. `account_snapshots`: `account_id` (PK, FK cascade), `machines_json`, `ports_json`, `metrics_json`, `fetched_at`, `metrics_fetched_at`.
 3. `sessions`: `token_hash` (PK), `username`, `expires_at`, `created_at`.
 4. `activity_events`: `id` (PK), `account_id`, `machine_id`, `machine_name`, `event_type`, `detail`, `created_at`.
+5. `command_jobs`: `id` (PK), `cmd`, `cwd`, `env_names_json`, `has_stdin`, `timeout_seconds`, `wake_before_run`, `pinned`, `status`, `total_targets`, `succeeded_count`, `failed_count`, `skipped_count`, `created_at`, `started_at`, `finished_at` (**Zero-Leak**: nilai `envs` dan isi `stdin` tidak pernah disimpan di SQLite).
+6. `command_job_targets`: `id` (PK), `job_id` (FK cascade), `account_id`, `account_name`, `machine_id`, `machine_name`, `initial_state`, `status`, `exit_code`, `timed_out`, `oom_killed`, `truncated`, `signal`, `stdout`, `stderr`, `error`, `started_at`, `finished_at`.
 
 ## 7. Background Poller: Isolasi, Startup Freshness, Tiered Metrics & Auto-Disable
 - **Isolasi Penuh per Akun**: Tiap akun aktif berjalan di goroutine terpisah dengan `defer recover()`, context cancel terpisah, serta backoff sendiri.
@@ -77,6 +79,7 @@ Dashboard terpusat untuk memantau dan mengelola VM (*sandboxes*) pada layanan [i
 - `POST /v1/machines/{id}/ports` (create/update HTTP atau TCP port `1024..65535`, dukung `access: public|private` & `rotateToken: true`; port `5901`/`6768` reserved; max `16` port/VM)
 - `DELETE /v1/machines/{id}/ports/{port}` (`204 No Content`)
 - `POST /v1/machines/{id}/{start|stop|suspend|resume}` (wajib `Idempotency-Key`; `stop` mendukung `?now=true` untuk Force Stop; **Delete VM dikecualikan**)
+- `POST /v1/machines/{id}/exec` (eksekusi shell `bash -lc` sebagai user `dev`, mendukung `cmd`, `cwd`, `envs`, `stdin`, `timeoutSeconds` `1..600`, mode `Accept: text/event-stream` SSE dan `X-Instabox-Exec-Keepalive: 1`; butuh scope `machines:write` / `machines:exec`)
 - `GET /v1/operations/{id}?wait=25`
 
 ### Internal Backend REST & SSE API
@@ -90,12 +93,14 @@ Dashboard terpusat untuk memantau dan mengelola VM (*sandboxes*) pada layanan [i
 - `DELETE /api/accounts/{accountId}/vms/{machineId}/ports/{port}`
 - `POST /api/accounts/{accountId}/vms/{machineId}/actions/{start|stop|suspend|resume}` (body opsional `{"force": true}` untuk `stop`)
 - `GET /api/accounts/{accountId}/operations/{opId}`
+- `GET /api/commands/jobs` (`?view=runs|saved&q=...&pinned=1&limit=...`), `POST /api/commands/jobs` (`202 Accepted`, detached execution + optional `wakeBeforeRun`), `GET /api/commands/jobs/{jobId}`, `GET /api/commands/jobs/{jobId}/stream` (SSE snapshot + live chunks yang tidak terputus bila browser ditutup), `POST /api/commands/jobs/{jobId}/cancel` (`Cancel All`), `POST /api/commands/jobs/{jobId}/targets/{accountId}/{machineId}/cancel` (`Stop` target tunggal), `PATCH /api/commands/jobs/{jobId}` (`pinned`), `DELETE /api/commands/jobs/{jobId}`
 
 ## 9. Spesifikasi Web UI
 - Bahasa Inggris standar ops, Dark Mode default + toggle Light Mode.
 - **Fleet (`/`)**: KPI strip, chip akun + filter org/state/search, tombol **`Wake All (N)`** mengikuti filter aktif, **daftar VM responsif**: **Card view di mobile (`< 768px`)** dengan tombol *touch-friendly* dan **Table view sortable di tablet/desktop (`>= 768px`)** (menampilkan nama VM, `vm.id`, dan `accountName` tanpa menampilkan `orgName` di daftar baris/kartu; dropdown filter `All Orgs` di toolbar tetap dipertahankan). Kontrol lifecycle 1-klik langsung untuk Start/Resume, modal konfirmasi untuk Pause/Stop (dengan checkbox eksplisit **Force Stop**), tanpa Delete VM.
 - **VM Detail (`/accounts/:accountId/vms/:machineId`)**: 5 tab (Metrics `15m`/`1h`/`6h`/`24h`, Disk & Storage, Processes, Console Logs & Operations, Ports & Details dengan manajemen publish/edit/rotate/unpublish, TCP SNI snippets, deteksi duplikat, & kuota `X/16`) + live Operation Tracker.
 - **Ports (`/ports`)**: manajemen penuh **Publish Port** (HTTP/TCP SNI, Public/Private + **One-Time Token Reveal modal**, deteksi port duplikat & `maxLength=100`), **Edit** (`name`/`access`), **Rotate Token**, **Unpublish**, 4 kartu KPI, chip akun, filter & toggle **`Show VMs with 0 ports`** tersimpan di URL, toggle **`List | Grouped by VM`**, quick 1-klik **`Start VM` / `Wake VM`** di samping indikator `503`, toast notifikasi singkat, snippet TCP **`openssl` / `psql`**, **Card view di mobile** & **Sortable Table di desktop** (termasuk kolom `Created`).
+- **Commands (`/commands`)**: eksekusi perintah shell ke single atau multi-VM sekaligus dengan live SSE streaming detached dari koneksi browser, opsi opsional **`Wake & Run`**, bagian terlipat **`Advanced (envs & stdin)`** (Zero-Leak), kontrol pembatalan **Cancel All** maupun **Stop** per-VM, viewer accordion per-VM dengan pembersihan ANSI (`stripAnsi`), serta histori command persisten (**`Runs`** & **`Saved / Pinned`** ter-deduplikasi) dengan opsi **Re-Run** ke **`Same VMs`** atau **`New VMs`**.
 - **Accounts (`/accounts`)**: CRUD akun, modal **Add Account** 2 tab (**Single** | **Bulk Import** CSV/plain-text/JSON/YAML + file upload + preview + validasi opsional), kuota org live (`VMs`, `Running` mencakup free+paid dari snapshot poller, `Disk GiB` dari `allocatedDiskGiB`, batas `maxMachines`/`freeSandboxes` dari `GET /v1/orgs/{id}`), tombol `Sync` sinkron (`SyncAndWait`) + auto-refresh SSE (`fleetGeneratedAt`), badge `Config`/`UI`, `Auto-Disabled (401)`, dan `Key Error`.
 - **Login (`/login`)**: tampil otomatis saat `APP_PASSWORD` aktif.
 

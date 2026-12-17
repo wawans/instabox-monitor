@@ -1,4 +1,4 @@
-import { Activity, Globe, KeyRound, LogOut, Moon, Server, Sun } from 'lucide-react';
+import { Activity, Globe, KeyRound, LogOut, Moon, Server, Sun, Terminal } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import type { SSEState } from '../lib/api';
 
@@ -13,6 +13,7 @@ export function Layout({
   vmCount,
   accountCount,
   portCount,
+  activeCommandCount = 0,
 }: {
   children: React.ReactNode;
   sseState: SSEState;
@@ -24,6 +25,7 @@ export function Layout({
   vmCount: number;
   accountCount: number;
   portCount: number;
+  activeCommandCount?: number;
 }) {
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
@@ -58,6 +60,15 @@ export function Layout({
                 <span className="ml-0.5 rounded-full bg-slate-200/80 px-1.5 py-0.2 text-[11px] font-mono dark:bg-slate-800">
                   {portCount}
                 </span>
+              </NavLink>
+              <NavLink to="/commands" className={linkClass}>
+                <Terminal className="h-4 w-4" />
+                <span className="hidden sm:inline">Commands</span>
+                {activeCommandCount > 0 && (
+                  <span className="ml-0.5 rounded-full bg-sky-500/20 px-1.5 py-0.2 font-mono text-[11px] text-sky-600 dark:text-sky-300">
+                    {activeCommandCount}
+                  </span>
+                )}
               </NavLink>
               <NavLink to="/accounts" className={linkClass}>
                 <KeyRound className="h-4 w-4" />

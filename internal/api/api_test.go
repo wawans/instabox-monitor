@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"instabox-monitor/internal/config"
 	"instabox-monitor/internal/crypto"
+	"instabox-monitor/internal/execmgr"
 	"instabox-monitor/internal/instabox"
 	"instabox-monitor/internal/poller"
 	"instabox-monitor/internal/store"
@@ -51,7 +53,10 @@ func newTestServer(t *testing.T, password string) (*Server, *store.Store, *polle
 	}
 	t.Cleanup(pm.Stop)
 
-	srv := NewServer(cfg, st, ciph, pm, nil, "test", nil)
+	em := execmgr.NewManager(context.Background(), st, pm, nil)
+	t.Cleanup(em.Stop)
+
+	srv := NewServer(cfg, st, ciph, pm, em, nil, "test", nil)
 	return srv, st, pm, ciph
 }
 
@@ -765,5 +770,128 @@ func TestSyncAccountBlocksUntilDoneAndEnrichesFreeOrgVMCounts(t *testing.T) {
 	}
 	if org.Limits == nil || org.Limits.MaxMachines != 5 {
 		t.Fatalf("expected org limits maxMachines=5, got %+v", org.Limits)
+	}
+}
+
+func TestCommandsAPILiveStreamZeroLeakAndHistory(t *testing.T) {
+	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/me":
+			_ = json.NewEncoder(w).Encode(instabox.Me{UserID: 1, Login: "ops"})
+		case "/v1/orgs", "/v1/ports":
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		case "/v1/machines":
+			_ = json.NewEncoder(w).Encode(instabox.MachineList{
+				Machines: []instabox.Machine{{ID: "m_1", Name: "app-1", State: "running"}},
+			})
+		case "/v1/machines/m_1":
+			_ = json.NewEncoder(w).Encode(instabox.Machine{ID: "m_1", Name: "app-1", State: "running"})
+		case "/v1/machines/m_1/exec":
+			var req instabox.ExecRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			_, _ = fmt.Fprint(w, "event: stdout\ndata: {\"data\":\"Reading package lists...\\n\"}\n\n")
+			fl.Flush()
+			_, _ = fmt.Fprint(w, "event: exit\ndata: {\"stdout\":\"\",\"stderr\":\"\",\"exitCode\":0,\"timedOut\":false,\"truncated\":false}\n\n")
+			fl.Flush()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockAPI.Close()
+
+	srv, st, pm, ciph := newTestServer(t, "")
+	ctx := context.Background()
+	enc, _ := ciph.Encrypt("ibk_cmd_test")
+	acc, _ := st.CreateAccount(ctx, store.Account{
+		ID: "acc-cmd", Name: "Ops", BaseURL: mockAPI.URL, APIKeyEnc: enc, APIKeyHash: ciph.HashAPIKey("ibk_cmd_test"),
+		KeyHint: "ibk_••••test", Enabled: true, Source: store.SourceUI,
+	})
+	pm.ReconcileAccount(ctx, acc.ID)
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/accounts/acc-cmd/sync", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sync = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Start command job with sensitive env value & stdin (Zero-Leak must redact values from persistence/response).
+	payload := `{
+		"cmd": "sudo apt update -y",
+		"cwd": "/data/home",
+		"envs": {"DEBIAN_FRONTEND": "noninteractive", "API_SECRET": "super-secret-value"},
+		"stdin": "secret-stdin-payload",
+		"timeoutSeconds": 180,
+		"wakeBeforeRun": false,
+		"targets": [{"accountId": "acc-cmd", "machineId": "m_1"}]
+	}`
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/commands/jobs", strings.NewReader(payload)))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/commands/jobs = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created store.CommandJob
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode created job: %v", err)
+	}
+	if created.ID == "" || !created.HasStdin || len(created.EnvNames) != 2 {
+		t.Fatalf("unexpected created job: %+v", created)
+	}
+	if strings.Contains(rec.Body.String(), "super-secret-value") || strings.Contains(rec.Body.String(), "secret-stdin-payload") {
+		t.Fatalf("Zero-Leak violation in POST response: %s", rec.Body.String())
+	}
+
+	// Stream job output via real HTTP test server to verify SSE frames.
+	httpSrv := httptest.NewServer(srv)
+	defer httpSrv.Close()
+	sseResp, err := http.Get(httpSrv.URL + "/api/commands/jobs/" + created.ID + "/stream")
+	if err != nil {
+		t.Fatalf("GET stream: %v", err)
+	}
+	streamBytes, _ := io.ReadAll(sseResp.Body)
+	_ = sseResp.Body.Close()
+	streamText := string(streamBytes)
+	if !strings.Contains(streamText, "event: snapshot") {
+		t.Fatalf("expected SSE snapshot event, got: %s", streamText)
+	}
+
+	// Poll GET /api/commands/jobs/{id} until completed and verify Zero-Leak + stdout.
+	var detail store.CommandJob
+	for i := 0; i < 40; i++ {
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/commands/jobs/"+created.ID, nil))
+		if rec.Code == http.StatusOK {
+			_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+			if detail.Status != "running" {
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if detail.Status != "completed" || len(detail.Targets) != 1 || !strings.Contains(detail.Targets[0].Stdout, "Reading package lists...") {
+		t.Fatalf("unexpected job detail: %+v", detail)
+	}
+	if strings.Contains(rec.Body.String(), "super-secret-value") || strings.Contains(rec.Body.String(), "secret-stdin-payload") {
+		t.Fatalf("Zero-Leak violation in GET detail: %s", rec.Body.String())
+	}
+
+	// Pin + Saved view + Delete
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/api/commands/jobs/"+created.ID, strings.NewReader(`{"pinned":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH pin = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/commands/jobs?view=saved", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "sudo apt update -y") {
+		t.Fatalf("GET saved = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/commands/jobs/"+created.ID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE job = %d: %s", rec.Code, rec.Body.String())
 	}
 }

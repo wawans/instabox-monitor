@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -382,5 +384,107 @@ func TestNormalizeMetricsSince(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: NormalizeMetricsSince(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestClientExecMachineAndStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/machines/m_sync/exec":
+			if r.Header.Get("X-Instabox-Exec-Keepalive") != "1" {
+				t.Errorf("expected keepalive header, got %q", r.Header.Get("X-Instabox-Exec-Keepalive"))
+			}
+			var req ExecRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Fatalf("decode req: %v", err)
+			}
+			_, _ = w.Write([]byte("\n\n"))
+			_ = json.NewEncoder(w).Encode(ExecResult{
+				Stdout:   "sync ok\n",
+				Stderr:   "",
+				ExitCode: 0,
+			})
+		case "/v1/machines/m_stream/exec":
+			if r.Header.Get("Accept") != "text/event-stream" {
+				t.Fatalf("expected Accept: text/event-stream, got %q", r.Header.Get("Accept"))
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			_, _ = fmt.Fprint(w, ": ping\n\n")
+			_, _ = fmt.Fprint(w, "event: stdout\ndata: {\"data\":\"Hit:1 deb.debian.org\\n\"}\n\n")
+			fl.Flush()
+			_, _ = fmt.Fprint(w, "event: stderr\ndata: {\"data\":\"W: warning\\n\"}\n\n")
+			fl.Flush()
+			_, _ = fmt.Fprint(w, "event: stdout\ndata: {\"data\":\"Done\\n\"}\n\n")
+			_, _ = fmt.Fprint(w, "event: exit\ndata: {\"stdout\":\"\",\"stderr\":\"\",\"exitCode\":0,\"timedOut\":false,\"truncated\":false}\n\n")
+			fl.Flush()
+		case "/v1/machines/m_stream_err/exec":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "event: stdout\ndata: {\"data\":\"partial\\n\"}\n\n")
+			_, _ = fmt.Fprint(w, "event: error\ndata: {\"error\":{\"code\":\"host_unavailable\",\"message\":\"connection lost\"}}\n\n")
+		case "/v1/machines/m_stopped/exec":
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]any{
+					"code":    "machine_not_running",
+					"message": "sandbox is stopped",
+				},
+			})
+		case "/v1/machines/m_ro/exec":
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]any{
+					"code":           "missing_scope",
+					"message":        "missing machines:write",
+					"requiredScopes": []string{"machines:write", "machines:exec"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "ibk_exec")
+	ctx := context.Background()
+
+	syncRes, err := c.ExecMachine(ctx, "m_sync", ExecRequest{Cmd: "echo hi", TimeoutSeconds: 30})
+	if err != nil || syncRes.ExitCode != 0 || syncRes.Stdout != "sync ok\n" {
+		t.Fatalf("ExecMachine = (%+v, %v)", syncRes, err)
+	}
+
+	var outBuf, errBuf strings.Builder
+	streamRes, err := c.ExecMachineStream(ctx, "m_stream", ExecRequest{
+		Cmd:            "sudo apt update -y",
+		TimeoutSeconds: 120,
+		Envs:           map[string]string{"DEBIAN_FRONTEND": "noninteractive"},
+	}, func(stream, data string) {
+		if stream == "stdout" {
+			outBuf.WriteString(data)
+		} else if stream == "stderr" {
+			errBuf.WriteString(data)
+		}
+	})
+	if err != nil || streamRes.ExitCode != 0 {
+		t.Fatalf("ExecMachineStream = (%+v, %v)", streamRes, err)
+	}
+	if outBuf.String() != "Hit:1 deb.debian.org\nDone\n" || errBuf.String() != "W: warning\n" {
+		t.Fatalf("unexpected stream output stdout=%q stderr=%q", outBuf.String(), errBuf.String())
+	}
+
+	var partial strings.Builder
+	_, err = c.ExecMachineStream(ctx, "m_stream_err", ExecRequest{Cmd: "sleep 1"}, func(stream, data string) {
+		partial.WriteString(data)
+	})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "host_unavailable" || partial.String() != "partial\n" {
+		t.Fatalf("expected host_unavailable after partial output, got err=%v partial=%q", err, partial.String())
+	}
+
+	if _, err := c.ExecMachineStream(ctx, "m_stopped", ExecRequest{Cmd: "ls"}, nil); !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusConflict || apiErr.Code != "machine_not_running" {
+		t.Fatalf("expected 409 machine_not_running, got %v", err)
+	}
+	if _, err := c.ExecMachineStream(ctx, "m_ro", ExecRequest{Cmd: "ls"}, nil); !errors.As(err, &apiErr) || !apiErr.IsMissingScope() {
+		t.Fatalf("expected 403 missing_scope, got %v", err)
 	}
 }

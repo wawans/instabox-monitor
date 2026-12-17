@@ -293,16 +293,28 @@ export function VMDetailPage({
             <VMWarningBadges vm={vm} />
           </div>
 
-          <LifecycleControls
-            accountId={account.id}
-            machineId={vm.id}
-            machineName={vm.name}
-            state={vm.state}
-            canWrite={account.canWrite}
-            activeOperation={activeOp}
-            onOperationStarted={(op) => onOperationStarted(account.id, vm.id, op)}
-            onError={(msg) => setError(msg)}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {account.canWrite && (
+              <Link
+                to={`/commands?targets=${encodeURIComponent(`${account.id}:${vm.id}`)}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-semibold text-sky-600 hover:bg-sky-500/20 dark:text-sky-400"
+                title="Run shell command on this VM"
+              >
+                <Terminal className="h-3.5 w-3.5" />
+                Run Command
+              </Link>
+            )}
+            <LifecycleControls
+              accountId={account.id}
+              machineId={vm.id}
+              machineName={vm.name}
+              state={vm.state}
+              canWrite={account.canWrite}
+              activeOperation={activeOp}
+              onOperationStarted={(op) => onOperationStarted(account.id, vm.id, op)}
+              onError={(msg) => setError(msg)}
+            />
+          </div>
         </div>
 
         {/* Live Operation Progress Tracker Banner */}

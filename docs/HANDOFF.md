@@ -5,13 +5,21 @@ Dokumen handoff hidup yang diperbarui setiap selesai 1 fase/task sebelum merge k
 ---
 
 ## Status Terkini
-- **Fase Terakhir Selesai**: Phase 6.1 — Ports Refinement, Fleet UI Polish, RFC 3339 Metrics & Account Sync Fixes (SELESAI & merged ke `main`)
+- **Fase Terakhir Selesai**: Phase 7 — Multi-VM Shell Command Execution (`Commands`)
 - **Branch Aktif**: `main`
-- **Status Proyek**: Manajemen **Exposed Ports** (`/ports` & VM Detail), tampilan daftar VM **Fleet** tanpa `vm.orgName` (dropdown `All Orgs` tetap dipertahankan), normalisasi query metrik **RFC 3339** (`VM Detail` & `poller`), serta sinkronisasi jumlah VM live per-org pada halaman **Accounts** (`GetOrg` + `SyncAndWait` + SSE auto-refresh) selesai dan lolos seluruh Merge Gate, siap di-push ke `origin main` bila diperlukan.
+- **Status Proyek**: Fitur eksekusi perintah shell ke single atau multi-VM (`Commands` `/commands`) dengan detached SSE streaming, `Wake & Run`, kontrol pembatalan job & per-VM, kebijakan Zero-Leak untuk `envs`/`stdin`, serta histori `Runs` & `Saved / Pinned` dengan Re-Run (`Same VMs` / `New VMs`) telah selesai diimplementasikan dan diverifikasi.
 
 ---
 
 ## Riwayat Fase
+
+### Phase 7 — Multi-VM Shell Command Execution (`Commands`)
+- **Ringkasan Perubahan**:
+  - `internal/instabox/` (`types.go`, `client.go`, `client_test.go`): Menambahkan `ExecRequest`, `ExecResult`, `ExecOutputChunk`, `ExecMachine` (keepalive), dan `ExecMachineStream` (`Accept: text/event-stream`) dengan client timeout terkelola per-request hingga `600s`.
+  - `internal/store/` (`sqlite.go`, `commands.go`, `store_test.go`): Menambahkan tabel `command_jobs` & `command_job_targets`, CRUD + deduplicated `ListSavedCommands`, auto-prune >200 non-pinned runs, pemulihan startup `MarkInterruptedCommandJobs`, serta kebijakan Zero-Leak (`env_names_json` + `has_stdin` tanpa nilai secret).
+  - `internal/execmgr/` (`manager.go`, `manager_test.go`): Detached background execution manager pada `rootCtx` server (tahan putus/tutup browser), bounded concurrency `4` per akun, opsi `Wake & Run`, `CancelJob` + `CancelTarget`, dan atomic `SubscribeJob`.
+  - `internal/api/` (`command_handlers.go`, `router.go`, `api_test.go`) & `cmd/server/main.go`: Endpoint `/api/commands/jobs*` (list `runs`/`saved`, create `202`, detail, SSE `/stream`, `Cancel All`, `Stop` per-VM, pin, delete).
+  - `web/src/` (`CommandsPage.tsx`, `lib/ansi.ts`, `lib/api.ts`, `types/instabox.ts`, `Layout.tsx`, `App.tsx`, `FleetPage.tsx`, `VMDetailPage.tsx`): Halaman `/commands` lengkap dengan composer, quick presets, `Advanced (envs & stdin)`, selector target multi-VM, viewer accordion per-VM + `stripAnsi`, serta histori `Runs` & `Saved / Pinned` dengan opsi Re-Run (`Same VMs` / `New VMs`).
 
 ### Phase 6.1 — Ports Refinement, Fleet UI Polish, RFC 3339 Metrics & Account Sync Fixes
 - **Branch**: `feat/phase-6-ports-polish`

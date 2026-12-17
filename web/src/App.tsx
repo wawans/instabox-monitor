@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { api, ApiError, useSSE } from './lib/api';
 import { AccountsPage } from './pages/AccountsPage';
+import { CommandsPage } from './pages/CommandsPage';
 import { FleetPage } from './pages/FleetPage';
 import { LoginPage } from './pages/LoginPage';
 import { PortsPage } from './pages/PortsPage';
@@ -20,6 +21,8 @@ export default function App() {
   const [fleet, setFleet] = useState<FleetResponse | null>(null);
   const [fleetLoading, setFleetLoading] = useState(true);
   const [activeOps, setActiveOps] = useState<Record<string, Operation>>({});
+  const [activeCommandCount, setActiveCommandCount] = useState(0);
+  const [jobRefreshTick, setJobRefreshTick] = useState(0);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -57,6 +60,10 @@ export default function App() {
   useEffect(() => {
     if (isAuthed) {
       void loadFleet();
+      void api
+        .listCommandJobs({ limit: 1 })
+        .then((res) => setActiveCommandCount(res.activeJobIds?.length ?? 0))
+        .catch(() => {});
     }
   }, [isAuthed, loadFleet]);
 
@@ -64,9 +71,15 @@ export default function App() {
     (ev: SSEEvent) => {
       if (ev.type === 'fleet_updated' || ev.type === 'account_updated') {
         void loadFleet();
+      } else if (ev.type === 'command_job_updated') {
+        setJobRefreshTick((n) => n + 1);
+        void api
+          .listCommandJobs({ limit: 1 })
+          .then((res) => setActiveCommandCount(res.activeJobIds?.length ?? 0))
+          .catch(() => {});
       } else if (ev.type === 'operation_updated' && ev.accountId && ev.machineId && ev.payload) {
         const key = `${ev.accountId}:${ev.machineId}`;
-        const op = ev.payload;
+        const op = ev.payload as Operation;
         setActiveOps((prev) => ({ ...prev, [key]: op }));
         if (op.state === 'succeeded' || op.state === 'failed') {
           void loadFleet();
@@ -128,6 +141,7 @@ export default function App() {
         vmCount={fleet?.summary.totalVMs ?? 0}
         accountCount={fleet?.summary.totalAccounts ?? 0}
         portCount={totalPorts}
+        activeCommandCount={activeCommandCount}
       >
         <Routes>
           <Route
@@ -160,6 +174,16 @@ export default function App() {
                 activeOps={activeOps}
                 onOperationStarted={handleOperationStarted}
                 onFleetRefresh={loadFleet}
+              />
+            }
+          />
+          <Route
+            path="/commands"
+            element={
+              <CommandsPage
+                fleet={fleet}
+                jobRefreshTick={jobRefreshTick}
+                onActiveJobsChanged={setActiveCommandCount}
               />
             }
           />
