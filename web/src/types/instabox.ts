@@ -1,3 +1,12 @@
+export interface HealthResponse {
+  status: 'ok' | 'degraded';
+  version: string;
+  appEnv: string;
+  uptimeSeconds: number;
+  accountsTotal: number;
+  accountsHealthy: number;
+}
+
 export interface AuthStatus {
   authEnabled: boolean;
   authenticated: boolean;

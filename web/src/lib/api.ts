@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from 'react';
 import type {
   Account,
   ActivityEvent,
@@ -6,6 +5,7 @@ import type {
   BulkCreateAccountsResponse,
   CommandJob,
   FleetResponse,
+  HealthResponse,
   Machine,
   MachineDisk,
   MachineLogsResponse,
@@ -17,10 +17,9 @@ import type {
   PublicPortListResponse,
   PublishPortPayload,
   SavedCommandSummary,
-  SSEEvent,
   StartCommandJobPayload,
   WakeAllResponse,
-} from '../types/instabox';
+} from '@/types/instabox';
 
 export class ApiError extends Error {
   status: number;
@@ -29,6 +28,7 @@ export class ApiError extends Error {
 
   constructor(status: number, code: string, message: string, hint?: string) {
     super(message);
+    this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.hint = hint;
@@ -69,6 +69,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getHealth: () => request<HealthResponse>('/api/health'),
   getAuthStatus: () => request<AuthStatus>('/api/auth/status'),
   login: (username: string, password: string) =>
     request<AuthStatus>('/api/auth/login', {
@@ -218,53 +219,3 @@ export const api = {
   deleteCommandJob: (jobId: string) =>
     request<{ ok: boolean }>(`/api/commands/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' }),
 };
-
-export type SSEState = 'connecting' | 'connected' | 'reconnecting';
-
-export function useSSE(enabled: boolean, onEvent: (ev: SSEEvent) => void): SSEState {
-  const [state, setState] = useState<SSEState>('connecting');
-  const cbRef = useRef(onEvent);
-  cbRef.current = onEvent;
-
-  useEffect(() => {
-    if (!enabled) return;
-    let closed = false;
-    let es: EventSource | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const connect = () => {
-      if (closed) return;
-      es = new EventSource('/api/events');
-      es.onopen = () => {
-        if (!closed) setState('connected');
-      };
-      es.onmessage = (msg) => {
-        try {
-          const parsed = JSON.parse(msg.data) as SSEEvent;
-          if (parsed.type === 'connected') {
-            setState('connected');
-            return;
-          }
-          cbRef.current(parsed);
-        } catch {
-          // ignore non-JSON pings
-        }
-      };
-      es.onerror = () => {
-        if (closed) return;
-        setState('reconnecting');
-        es?.close();
-        retryTimer = setTimeout(connect, 3000);
-      };
-    };
-
-    connect();
-    return () => {
-      closed = true;
-      if (retryTimer) clearTimeout(retryTimer);
-      es?.close();
-    };
-  }, [enabled]);
-
-  return state;
-}
