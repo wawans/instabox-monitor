@@ -4,6 +4,13 @@ Semua perubahan penting pada proyek **InstaBox Monitor** dicatat dalam file ini 
 
 ## [Unreleased]
 
+### Phase 8 — Ground-Up Frontend Rebuild on Kumi `v0.4.0`
+- Membangun ulang seluruh SPA `web/` dari nol menggunakan desain sistem **Kumi `v0.4.0`** (Base UI `@base-ui/react`, Tailwind CSS v4 OKLCH semantic tokens, `@phosphor-icons/react`, serta `@tanstack/react-table` v9) dengan menginstal ~40 komponen terkurasi ke `web/src/components/ui/` (tanpa `lucide-react`, tanpa Radix, tanpa `dark:` override di komponen, dan tanpa dependensi `shiki` agar ukuran binary Go tetap ~14 MB).
+- Meng-upgrade navigasi menjadi **collapsible Kumi `Sidebar` (`⌘B`, mobile overlay drawer `< 768px`, auto-collapse icon rail di tablet `768px–1023px`)** dengan badge live, status SSE, tautan repositori GitHub & versi server (`/api/health`), toggle tema bebas-FOUC, dan **Global `CommandPalette` (`⌘K`)** untuk loncat langsung ke VM mana pun atau menjalankan aksi cepat.
+- Memindahkan manajemen server-state ke **`@tanstack/react-query`** dengan satu jembatan invalidasi SSE terpusat (`useSSE` + `ActiveOpsProvider`) dan `useCommandStream` terpisah untuk streaming output perintah shell, serta notifikasi `ToastProvider` global.
+- Merestrukturisasi halaman monolitik menjadi arsitektur modular per fitur (`web/src/features/{auth,fleet,vm-detail,ports,commands,accounts}`) dengan *route-level code splitting* (`React.lazy` + `manualChunks`), Kumi `DataTable` (termasuk *row selection* + aksi massal, ID VM terpotong + tombol salin, dan tabel proses sortable), grafik Recharts berbasis token `--chart-1..5` yang konsisten di Light & Dark Mode, seluruh dialog berbasis `LayerDialog` / `DeleteResourceDialog`, serta pengungkapan token privat satu-kali via `ClipboardText` bermasker.
+- Menambahkan gerbang kualitas otomatis frontend: `pnpm lint:kumi` (validasi aturan desain sistem Kumi pada 91 file sumber) dan suite **Vitest + Testing Library + `vitest-axe`** (8 file uji, 59 test lulus, 0 pelanggaran aksesibilitas), terintegrasi ke `Makefile` dan `.github/workflows/docker-publish.yml`, serta menyelesaikan seluruh 9 temuan hasil QA E2E multi-perangkat (Mobile, Tablet, Desktop, Light & Dark).
+
 ### Phase 7 — Multi-VM Shell Command Execution (`Commands`)
 - Menambahkan dukungan eksekusi perintah shell ke satu atau beberapa VM sekaligus melalui `POST /v1/machines/{id}/exec` (`ExecMachine` & `ExecMachineStream` SSE di `internal/instabox/`).
 - Menambahkan `internal/execmgr/` untuk eksekusi detached di backend (`rootCtx`) dengan live streaming SSE per-job (`/api/commands/jobs/{jobId}/stream`) sehingga menutup atau me-refresh browser tidak membatalkan perintah.

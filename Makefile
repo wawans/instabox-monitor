@@ -8,7 +8,9 @@ vet:
 
 test: vet
 	go test -v -race ./...
+	pnpm --dir web lint:kumi
 	pnpm --dir web typecheck
+	pnpm --dir web test
 
 web-build:
 	pnpm --dir web install --frozen-lockfile
