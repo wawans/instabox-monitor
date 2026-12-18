@@ -42,11 +42,13 @@ jobs:
       - name: Install pnpm
         run: npm install -g pnpm@12.15.0
 
-      - name: Typecheck and build frontend
+      - name: Typecheck, test, and build frontend
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
+          pnpm lint:kumi
           pnpm typecheck
+          pnpm test
           pnpm build
 
   build-and-publish:

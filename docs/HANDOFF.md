@@ -5,13 +5,38 @@ Dokumen handoff hidup yang diperbarui setiap selesai 1 fase/task sebelum merge k
 ---
 
 ## Status Terkini
-- **Fase Terakhir Selesai**: Phase 7 — Multi-VM Shell Command Execution (`Commands`)
-- **Branch Aktif**: `main`
-- **Status Proyek**: Fitur eksekusi perintah shell ke single atau multi-VM (`Commands` `/commands`) dengan detached SSE streaming, `Wake & Run`, kontrol pembatalan job & per-VM, kebijakan Zero-Leak untuk `envs`/`stdin`, serta histori `Runs` & `Saved / Pinned` dengan Re-Run (`Same VMs` / `New VMs`) telah selesai diimplementasikan dan diverifikasi.
+- **Fase Terakhir Selesai**: Phase 8 — Ground-Up Frontend Rebuild on Kumi `v0.4.0`
+- **Branch Aktif**: `feat/frontend-kumi-rebuild`
+- **Status Proyek**: Seluruh frontend SPA (`web/`) telah dibangun ulang dari nol menggunakan Kumi `v0.4.0` (Base UI, Tailwind v4 OKLCH semantic tokens, Phosphor Icons, TanStack Table v9, TanStack Query v5, collapsible `Sidebar` + global `CommandPalette` `⌘K`, dan suite uji Vitest + `vitest-axe`), terverifikasi penuh bersama backend Go dan binary statis embedded `14M`.
 
 ---
 
 ## Riwayat Fase
+
+### Phase 8 — Ground-Up Frontend Rebuild on Kumi `v0.4.0`
+- **Branch**: `feat/frontend-kumi-rebuild`
+- **Ringkasan Perubahan**:
+  - **Fondasi & Kumi Registry (`web/`)**: Menginstal 43 file komponen terkurasi dari Kumi `v0.4.0` (`/home/ubuntu/.t3/projects/my-ui/public/r/`) ke `web/src/components/ui/` & `web/src/lib/utils.ts`, mengganti total `lucide-react` dengan `@phosphor-icons/react`, menambahkan alias `@/*`, skrip bebas-FOUC di `web/index.html`, serta gerbang tata kelola `web/scripts/check-kumi-rules.mjs` (`pnpm lint:kumi`).
+  - **Data Layer & App Shell**: Mengadopsi `@tanstack/react-query` (`queryKeys.ts`, global `401` handler di `main.tsx`), `useSSE` invalidation bridge + `ActiveOpsProvider`, `useCommandStream`, `ThemeProvider`, `ToastProvider`, `AppShell` (Kumi `Sidebar` `⌘B` + mobile drawer `< 768px` + `GET /api/health` versi/DEBUG badge), dan `CommandPaletteMenu` (`⌘K` jump-to-VM & aksi cepat).
+  - **Feature-Sliced Rebuild (Pararel 5 Modul)**:
+    - `features/fleet/`: `PageHeader`, 4 `StatCard`, chip akun, desktop `DataTable` (row selection + bulk `Run Command` & `Wake Selected`, tetap menyembunyikan `vm.orgName`), `FleetMobileList` (`LayerCard`), dan `WakeAllDialog` (`LayerDialog.Root`).
+    - `features/vm-detail/`: `Breadcrumbs`, summary `LayerCard`, active-op `Banner`, underline `Tabs` dengan `VMMetricsTab` (Kumi `ChartContainer` `--chart-1..5` untuk CPU/RAM/Net/Disk/GPU), `VMDiskTab` (`Meter`), `VMProcessesTab` (sortable `DataTable`), `VMLogsTab` (`ScrollArea` + `bg-contrast`), dan `VMPortsTab` (berbagi 4 dialog port).
+    - `features/ports/`: `PageHeader`, 4 `StatCard`, filter URL-synced lengkap, `List` (`DataTable`) & `Grouped by VM` (`LayerCard` + toggle VM 0 port), TCP SNI (`PortEndpoint`), serta 4 dialog (`PublishPortDialog`, `TokenRevealDialog` bermasker dengan `ClipboardText`, `RotateTokenDialog`, `UnpublishPortDialog`).
+    - `features/commands/`: Pemecahan 1.388 baris menjadi `CommandsPage`, `CommandComposer` (presets, `Ctrl/Cmd+Enter`, `Wake & Run` `Switch`, `Collapsible` Zero-Leak Advanced), `TargetVMPicker`, `CommandHistoryPanel` (`Runs`/`Saved` `Tabs`), dan `CommandOutputViewer` (detached SSE + multi-expand `Accordion` + `stripAnsi`).
+    - `features/accounts/`: `AccountsPage`, `AccountCard` (`auto_disabled` & `key_error` `Banner` + `Banner.Action`, org quota `Meter`), `AccountDialog` (`Single | Bulk Import` + `SensitiveInput` + perbaikan parser urutan YAML `readOnly`), dan `RemoveAccountDialog` (`DeleteResourceDialog` `requireConfirmation={false}` + warning akun seed).
+  - **CI & Build**: Menambahkan *route-level lazy splitting* di `App.tsx`, `manualChunks` di `vite.config.ts` (0 chunk > 500 kB), serta `pnpm lint:kumi` & `pnpm test` ke `Makefile` dan `.github/workflows/docker-publish.yml`.
+  - **Preview Polish & Multi-Device E2E QA Fixes**:
+    - Menyelesaikan 6 anotasi preview UI (`TargetVMPicker` padding/spacing, keselarasan vertikal counter chip akun di `/` & `/ports`, struktur direct-child `LayerDialog` + segmented control di `PublishPortDialog`, pemotongan ID VM + `CopyVMIdButton`, dan tautan GitHub di footer sidebar).
+    - Menyelesaikan seluruh 9 temuan QA E2E lintas Mobile (`390×844`), Tablet (`768×1024`), dan Desktop (`1440×900`) Light & Dark: tombol aksi ikon-saja + `PortEndpoint` ringkas pada tabel `/ports` (0 clipping di `1440×900`), pencocokan label `"Dark Mode"` di `CommandPalette`, state lokal input pencarian agar pengetikan cepat tidak menjatuhkan karakter, badge status `401 Off`/`Key Err`/`RO` seragam di `/ports`, auto-collapse sidebar pada viewport tablet, alignment label/select di `PublishPortDialog`, footer `LayerDialog.Actions` pada ringkasan Bulk Import, label `mountPath` dinamis di header VM Detail, dan padding X-axis Recharts di mobile.
+- **Verifikasi End-to-End**:
+  - `pnpm --dir web lint:kumi`: PASS (`91 source files verified`, 0 pelanggaran).
+  - `pnpm --dir web typecheck`: PASS (0 error).
+  - `pnpm --dir web test`: **8/8 suite, 59/59 test PASS** (termasuk `vitest-axe` 0 pelanggaran aksesibilitas).
+  - `make test`: `go vet ./...` + `go test -v -race ./...` + seluruh check frontend PASS.
+  - `make build`: `vite build` (8.35s, 0 warning chunk) → embedded `internal/webui/dist/` → static binary `bin/instabox-monitor` **14M**.
+  - QA E2E multi-perangkat (terisolasi terhadap `bin/instabox-monitor` + mock InstaBox API): 0 error konsol JS, 0 error jaringan tak terduga, 0 overflow horizontal halaman di Mobile/Tablet/Desktop, seluruh 9 temuan diperbaiki dan ditutup dengan regression test.
+  - Docker multi-stage (`Dockerfile` — `node:22-alpine` + `pnpm@12.15.0` → `golang:1.26-alpine` → `distroless/static-debian12:nonroot`): `instabox-monitor:local` (`linux/amd64`, **26.2 MB** / `26,234,425` bytes) PASS + cross-build `linux/arm64` via `docker buildx` PASS.
+  - Container smoke test (`APP_ENV=production`): `/api/health` 200 OK (`version: 3280b2b`), `/` embedded Kumi SPA + zero-FOUC theme script OK, `/commands` SPA fallback 200 OK, `-healthcheck` exit `0`, dan `PROD_LOG_FILES=0`.
 
 ### Phase 7 — Multi-VM Shell Command Execution (`Commands`)
 - **Ringkasan Perubahan**:
