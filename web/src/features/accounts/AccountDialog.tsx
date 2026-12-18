@@ -478,13 +478,17 @@ export function AccountDialog({
                 setMode(next as 'single' | 'bulk');
                 setError('');
               }}
+              className="min-w-0"
             >
-              <TabsList className="flex w-full">
-                <TabsTrigger value="single" className="flex-1">
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="single" className="min-w-0">
                   Single Account
                 </TabsTrigger>
-                <TabsTrigger value="bulk" className="flex-1">
-                  Bulk Import (CSV / JSON / YAML)
+                <TabsTrigger value="bulk" className="min-w-0">
+                  <span>
+                    Bulk Import
+                    <span className="hidden sm:inline"> (CSV / JSON / YAML)</span>
+                  </span>
                 </TabsTrigger>
               </TabsList>
 
